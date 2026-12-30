@@ -701,22 +701,32 @@ impl RenderedWindow {
     }
 
     pub fn link_at(&self, point: PixelPos<f32>, scale: GridScale) -> Option<(Arc<str>, Rect)> {
-        let offset = point - self.pixel_region(scale).min;
-        let col = (offset.x / scale.width()).floor() as u32;
-        let mut row = (offset.y / scale.height()).floor() as u32;
-        let bottom = self.grid_size.height.saturating_sub(self.viewport_margins.bottom as u32);
-        if row >= self.viewport_margins.top as u32 && row < bottom {
-            // The first scrolling line can be partly above the viewport.
-            row = ((offset.y - self.scroll_offset_pixels(scale.height())) / scale.height()).floor()
-                as u32;
-            if row >= bottom {
-                return None;
-            }
-        }
-        let line = self.line_for_row(row)?;
-        let line = line.borrow();
+        let region = self.pixel_region(scale);
+        let inner = self.inner_region(region, scale);
+        let height = scale.height();
+        let covers =
+            |line: &PositionedRenderedLine<'_>| line.top <= point.y && point.y < line.top + height;
+        // Use the same positions as drawing: a fractional scroll can expose an extra
+        // line, and neither its hit area nor its underline may cover a fixed row.
+        let scrolling = inner.top <= point.y && point.y < inner.bottom;
+        let positioned = if scrolling {
+            self.scrollable_line_positions(region, scale).find(covers)?
+        } else {
+            self.border_line_positions(region, scale).find(covers)?
+        };
+        let col = ((point.x - region.min.x) / scale.width()).floor() as u32;
+        let line = positioned.line.borrow();
         let (url, cells) = line.line.link_at(col)?;
-        let rect = self.grid_row_rect(row, cells.start, cells.end - 1, scale)?;
+        let mut rect = Rect::from_xywh(
+            region.min.x + cells.start as f32 * scale.width(),
+            positioned.top,
+            cells.len() as f32 * scale.width(),
+            height,
+        );
+        if scrolling {
+            rect.top = rect.top.max(inner.top);
+            rect.bottom = rect.bottom.min(inner.bottom);
+        }
         Some((url.clone(), rect))
     }
 

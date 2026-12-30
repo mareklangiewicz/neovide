@@ -68,6 +68,12 @@ enum LinkClick {
     Open(Arc<str>),
 }
 
+// Even a cancelled press owns its release, if the window receives it.
+enum LinkPress {
+    Armed(Arc<str>),
+    Cancelled,
+}
+
 struct DragDetails {
     draw_details: WindowDrawDetails,
     button: MouseButton,
@@ -135,7 +141,7 @@ pub struct MouseManager {
     mouse_hidden: bool,
     pointer_inside: bool,
     over_link: bool,
-    pressed_link: Option<Arc<str>>,
+    pressed_link: Option<LinkPress>,
     // tracks whether we need to force a cursor visibility resync once focus returns.
     // on macos, alt-tabbing while hidden keeps appkit in a cursor hidden mode that ignores
     // redundant show requests https://github.com/rust-windowing/winit/issues/1295 so we
@@ -685,7 +691,11 @@ impl MouseManager {
         }
     }
 
-    fn cancel_link_click(&mut self) { self.pressed_link = None; }
+    fn cancel_link_click(&mut self) {
+        if self.pressed_link.is_some() {
+            self.pressed_link = Some(LinkPress::Cancelled);
+        }
+    }
 
     // Consume both halves, even when Ctrl is released first. Dragging off cancels the click.
     fn link_click(
@@ -696,11 +706,13 @@ impl MouseManager {
     ) -> LinkClick {
         match state {
             ElementState::Pressed => {
-                self.pressed_link = target.filter(|_| ctrl);
+                self.pressed_link = target.filter(|_| ctrl).map(LinkPress::Armed);
                 if self.pressed_link.is_some() { LinkClick::Consume } else { LinkClick::Forward }
             }
             ElementState::Released => match self.pressed_link.take() {
-                Some(url) if target.as_ref() == Some(&url) => LinkClick::Open(url),
+                Some(LinkPress::Armed(url)) if target.as_ref() == Some(&url) => {
+                    LinkClick::Open(url)
+                }
                 Some(_) => LinkClick::Consume,
                 None => LinkClick::Forward,
             },
