@@ -1402,6 +1402,25 @@ mod tests {
     }
 
     #[test]
+    fn partial_scrolling_link_stops_at_the_fixed_bottom_row() {
+        let mut window = positioned_rendered_window(BASE_GRID_ID, 0.0, (20, 4));
+        window.viewport_margins = ViewportMargins { top: 1, bottom: 1 };
+        window.scroll_animation.position = 0.5;
+        let mut partial = test_rendered_line();
+        partial.line = Line::linked("https://example.org");
+        window.scrollback_lines[2] = Some(Rc::new(RefCell::new(partial)));
+        let scale = grid_scale();
+        // Scrolling area y=16..48, two full rows high, shifted up by half a row.
+        let hit = |y| window.link_at(PixelPos::new(1.0, y), scale);
+        assert!(hit(39.0).is_none());
+        let (url, rect) = hit(40.0).unwrap();
+        assert_eq!(url.as_ref(), "https://example.org");
+        assert_eq!((rect.top, rect.bottom), (40.0, 48.0));
+        assert!(hit(47.0).is_some());
+        assert!(hit(48.0).is_none());
+    }
+
+    #[test]
     fn bottom_edge_line_prefers_bottom_border_then_scrollable_line() {
         let grid_scale = grid_scale();
         let mut window = positioned_rendered_window(BASE_GRID_ID, 0.0, (20, 4));

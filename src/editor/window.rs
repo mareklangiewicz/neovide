@@ -110,6 +110,22 @@ impl Line {
     pub fn cells(&self) -> Option<&[String]> { self.cells.as_deref() }
 
     #[cfg(test)]
+    pub(crate) fn linked(url: &str) -> Self {
+        let mut style = Style::new(crate::editor::Colors::new(None, None, None));
+        style.url = Some(url.into());
+        Self {
+            text: "x".into(),
+            fragments: vec![LineFragmentData {
+                text_range: 0..1,
+                style: Some(Arc::new(style)),
+                cells: 0..1,
+                words: vec![],
+            }],
+            cells: None,
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn empty() -> Self {
         Self { text: String::new(), fragments: Vec::new(), cells: None }
     }

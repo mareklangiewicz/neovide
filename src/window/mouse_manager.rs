@@ -685,6 +685,8 @@ impl MouseManager {
         }
     }
 
+    fn cancel_link_click(&mut self) { self.pressed_link = None; }
+
     // Consume both halves, even when Ctrl is released first. Dragging off cancels the click.
     fn link_click(
         &mut self,
@@ -773,7 +775,7 @@ impl MouseManager {
             }
             WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => {
                 self.pointer_inside = false;
-                self.pressed_link = None;
+                self.cancel_link_click();
                 if self.over_link {
                     overlay_event = OverlayEvent::LinkHover;
                 }
@@ -852,6 +854,20 @@ mod tests {
     use ElementState::Released;
 
     use super::*;
+
+    #[test]
+    fn cancelled_link_consumes_release_but_not_the_next_press() {
+        let mut mouse = MouseManager::new(Arc::new(Settings::new()));
+        let link = || Some(Arc::from("https://example.org"));
+        assert_eq!(mouse.link_click(Pressed, true, link()), LinkClick::Consume);
+        mouse.cancel_link_click();
+        assert_eq!(mouse.link_click(Released, false, link()), LinkClick::Consume);
+        assert_eq!(mouse.link_click(Pressed, true, link()), LinkClick::Consume);
+        mouse.cancel_link_click();
+        // The release may have gone to another window.
+        assert_eq!(mouse.link_click(Pressed, false, link()), LinkClick::Forward);
+        assert_eq!(mouse.link_click(Released, false, link()), LinkClick::Forward);
+    }
 
     #[test]
     fn only_ctrl_click_on_the_same_link_opens_it() {
