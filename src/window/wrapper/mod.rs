@@ -1450,7 +1450,7 @@ impl WinitWindowWrapper {
             };
         }
 
-        let mouse_manager = MouseManager::new(self.settings.clone());
+        let mouse_manager = MouseManager::new(self.settings.clone(), cmd_line_settings.hyperlinks);
         let mut mouse_manager = mouse_manager;
         mouse_manager.enabled = route_mouse_enabled;
         let mut state = RouteState::new();

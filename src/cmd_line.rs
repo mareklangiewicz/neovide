@@ -92,6 +92,10 @@ pub struct CmdLineSettings {
     #[arg(long = "no-multigrid", env = "NEOVIDE_NO_MULTIGRID", value_parser = FalseyValueParser::new())]
     pub no_multi_grid: bool,
 
+    /// Underline grid hyperlinks on hover and follow them on Ctrl+click
+    #[arg(long, env = "NEOVIDE_HYPERLINKS", value_parser = FalseyValueParser::new())]
+    pub hyperlinks: bool,
+
     /// Which mouse cursor icon to use
     #[arg(long = "mouse-cursor-icon", env = "NEOVIDE_MOUSE_CURSOR_ICON", default_value = "arrow")]
     pub mouse_cursor_icon: MouseCursorIcon,
@@ -466,6 +470,13 @@ mod tests {
     use scoped_env::ScopedEnv;
 
     use super::*;
+
+    #[test]
+    fn hyperlinks_require_opt_in() {
+        let _env = ScopedEnv::remove("NEOVIDE_HYPERLINKS");
+        assert!(!CmdLineSettings::try_parse_from(["neovide"]).unwrap().hyperlinks);
+        assert!(CmdLineSettings::try_parse_from(["neovide", "--hyperlinks"]).unwrap().hyperlinks);
+    }
 
     #[test]
     fn test_neovim_passthrough() {

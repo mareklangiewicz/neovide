@@ -348,7 +348,10 @@ async fn scroll_call(
 #[derive(Clone, Debug, AsRefStr)]
 pub enum SerialCommand {
     Keyboard(String),
-    OpenLink(String),
+    OpenLink {
+        url: String,
+        tabs: bool,
+    },
     KeyboardImeCommit {
         formatted: String,
         raw: String,
@@ -473,8 +476,17 @@ impl SerialCommand {
         // being sent
         log::trace!("In Serial Command");
         let result = match self {
-            SerialCommand::OpenLink(url) => nvim
-                .exec_lua("neovide.open_link(...)", vec![Value::from(url)])
+            SerialCommand::OpenLink { url, .. } if is_web_link(&url) => {
+                // A browser launcher can stay alive. Never hold up serial input waiting for it.
+                tokio::spawn(async move {
+                    if let Err(error) = open_browser(&url).await {
+                        log::error!("Opening browser failed: {error}");
+                    }
+                });
+                Ok(())
+            }
+            SerialCommand::OpenLink { url, tabs } => nvim
+                .exec_lua("neovide.open_link(...)", call_args![url, tabs])
                 .await
                 .map(|_| ())
                 .context("Opening hyperlink failed"),
@@ -581,6 +593,42 @@ impl SerialCommand {
             log::error!("{error:?}");
         }
     }
+}
+
+// Grid URLs can come from untrusted terminal output. Only send explicit web links
+// to the GUI's launcher, always as a single argument without a command shell.
+fn is_web_link(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")) else {
+        return false;
+    };
+    !rest.is_empty()
+        && !rest.starts_with(['/', '?', '#'])
+        && !rest.chars().any(|c| c.is_control() || c.is_whitespace() || c == '\\')
+}
+
+#[cfg(not(target_os = "windows"))]
+async fn open_browser(url: &str) -> Result<()> {
+    let launcher = if cfg!(target_os = "macos") { "/usr/bin/open" } else { "xdg-open" };
+    let status = tokio::process::Command::new(launcher).arg(url).status().await?;
+    anyhow::ensure!(status.success(), "{launcher} exited with {status}");
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+async fn open_browser(url: &str) -> Result<()> {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::core::HSTRING;
+    use windows::core::w;
+
+    let url = HSTRING::from(url);
+    tokio::task::spawn_blocking(move || {
+        // SAFETY: the UTF-16 strings live through the call. No window handle is supplied.
+        let result = unsafe { ShellExecuteW(None, w!("open"), &url, None, None, SW_SHOWNORMAL) };
+        anyhow::ensure!(result.0 as isize > 32, "ShellExecuteW failed ({})", result.0 as isize);
+        Ok(())
+    })
+    .await?
 }
 
 fn normalize_file_drop_path(path: String, windows: bool) -> String {
@@ -977,6 +1025,22 @@ mod tests {
 
         registry.unregister(first);
         assert_eq!(registry.active(), None);
+    }
+
+    #[test]
+    fn only_web_links_reach_the_gui_launcher() {
+        assert!(super::is_web_link("https://example.org/a?b=c&d=e"));
+        assert!(super::is_web_link("http://localhost:8000"));
+        for url in [
+            "file:///tmp/a",
+            "javascript:x",
+            "https:///path",
+            "http://",
+            "https://a\n",
+            "https://a b",
+        ] {
+            assert!(!super::is_web_link(url));
+        }
     }
 
     #[test]

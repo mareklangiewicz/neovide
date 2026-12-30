@@ -17,24 +17,25 @@ local file = vim.fn.tempname() .. " hello #%.txt"
 vim.fn.writefile({ "one", "two", "three" }, file)
 local from_fname = vim.uri and vim.uri.from_fname or vim.uri_from_fname
 local uri = from_fname(file)
-local buf = vim.api.nvim_get_current_buf()
-neovide.open_link(uri:gsub("^file:///", "file://" .. vim.fn.hostname() .. "/") .. "#L2")
+neovide.open_link(uri:gsub("^file:///", "file://" .. vim.fn.hostname() .. "/") .. "#L2", false)
 
 assert(vim.uv.fs_realpath(vim.api.nvim_buf_get_name(0)) == vim.uv.fs_realpath(file))
 assert(vim.fn.line(".") == 2)
-assert(vim.api.nvim_buf_is_valid(buf) and vim.fn.tabpagenr("$") == 2)
-for _, target in ipairs({ "https://example.org/a?b=c", "http://example.org" }) do
-    neovide.open_link(target)
-    assert(opened[#opened] == target)
-end
+assert(vim.fn.tabpagenr("$") == 1)
+vim.cmd.enew()
+vim.api.nvim_buf_set_name(0, "source")
+neovide.open_link(uri, true)
+assert(vim.fn.tabpagenr("$") == 2)
+neovide.open_link(uri .. "#L3", true)
+assert(vim.fn.tabpagenr("$") == 2 and vim.fn.line(".") == 3)
 for _, target in ipairs({
     (uri:gsub("^file:///", "file://other.invalid/")),
     "javascript:alert(1)",
     "file:///tmp/absent%00",
     "file:///tmp/nonexistent-link-file",
-    "https://example.org/\n",
+    "https://example.org",
 }) do
-    neovide.open_link(target)
+    neovide.open_link(target, true)
 end
-assert(#warnings == 5 and #opened == 2 and vim.fn.tabpagenr("$") == 2)
+assert(#warnings == 5 and #opened == 0 and vim.fn.tabpagenr("$") == 2)
 vim.fn.delete(file)

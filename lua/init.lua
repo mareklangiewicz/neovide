@@ -333,27 +333,20 @@ M.private.dropfile = function(filename, tabs)
     }, {})
 end
 
---- Follow an explicit grid hyperlink on the Neovim host. A terminal can supply arbitrary
+--- Follow a file hyperlink on the Neovim host. A terminal can supply arbitrary
 --- destinations, so never interpret them as commands or pass arbitrary schemes to the OS.
 ---@param url string
-M.open_link = function(url)
+---@param tabs boolean
+M.open_link = function(url, tabs)
     local function warn(message)
         vim.notify(message, vim.log.levels.WARN)
     end
     if url:find("%c") then
         return warn("Invalid hyperlink")
     end
-    if url:match("^https?://[^/ ]") then
-        local _, err = vim.ui.open(url)
-        if err then
-            warn(tostring(err))
-        end
-        return
-    end
-
     local host, path = url:match("^file://([^/]*)(/.*)$")
     if not host or (host ~= "" and host:lower() ~= "localhost" and host:lower() ~= vim.fn.hostname():lower()) then
-        return warn("Expected an HTTP(S) link or a local file URL")
+        return warn("Expected a local file URL")
     end
 
     local filename, line = path:match("^(.-)#L(%d+)$")
@@ -366,7 +359,7 @@ M.open_link = function(url)
     if not stat or stat.type ~= "file" or vim.fn.filereadable(file) ~= 1 then
         return warn("Cannot open hyperlink to this file")
     end
-    vim.api.nvim_cmd({ cmd = "tabedit", args = { file }, magic = { file = false, bar = false } }, {})
+    M.private.dropfile(file, tabs)
     if line then
         vim.api.nvim_win_set_cursor(0, { math.max(1, math.min(tonumber(line), vim.api.nvim_buf_line_count(0))), 0 })
     end

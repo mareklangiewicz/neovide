@@ -5,13 +5,17 @@ listed below :)
 
 ## Hyperlinks
 
-Hover over a link to underline it and show the hand cursor. Ctrl+left-click follows the
-link. An ordinary click still goes to Neovim. This works for links that Neovim sends
-as part of a cell's highlight, including OSC 8 links from terminal programs.
+Set `hyperlinks = true` in Neovide's `config.toml` or start with `--hyperlinks` to enable
+links sent in Neovim grid highlights, including OSC 8 links from terminal programs.
+By default Neovide leaves mouse input to Neovim.
 
-HTTP and HTTPS links use `vim.ui.open` on the Neovim host. A local `file://` URL opens
-in a new tab in the current editor. A trailing `#L42` jumps to line 42 if the program
-included it in the URL. Files on other hosts and other URL schemes are rejected.
+Hover to underline a link and show the hand cursor. Ctrl+left-click follows the link.
+Moving off the link before releasing cancels the click. Ordinary clicks still go to Neovim.
+
+HTTP and HTTPS links open in the browser on the machine running Neovide, even with
+`--server`. A `file://` link must point to a readable file on the Neovim host. It follows
+the same tab policy as dropping a file, including `--no-tabs`. A trailing `#L42` jumps to
+line 42. Other URL schemes are rejected.
 
 ## Ligatures
 

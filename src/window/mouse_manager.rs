@@ -139,6 +139,7 @@ pub struct MouseManager {
     touch_position: HashMap<(DeviceId, u64), TouchTrace>,
 
     mouse_hidden: bool,
+    hyperlinks: bool,
     pointer_inside: bool,
     over_link: bool,
     pressed_link: Option<LinkPress>,
@@ -154,7 +155,7 @@ pub struct MouseManager {
 }
 
 impl MouseManager {
-    pub fn new(settings: Arc<Settings>) -> MouseManager {
+    pub fn new(settings: Arc<Settings>, hyperlinks: bool) -> MouseManager {
         MouseManager {
             drag_details: None,
             has_moved: false,
@@ -163,6 +164,7 @@ impl MouseManager {
             scroll_position: GridPos::default(),
             touch_position: HashMap::new(),
             mouse_hidden: false,
+            hyperlinks,
             pointer_inside: false,
             over_link: false,
             pressed_link: None,
@@ -697,6 +699,14 @@ impl MouseManager {
         }
     }
 
+    fn link_motion(&mut self, target: Option<&Arc<str>>) {
+        if let Some(LinkPress::Armed(url)) = &self.pressed_link
+            && target != Some(url)
+        {
+            self.cancel_link_click();
+        }
+    }
+
     // Consume both halves, even when Ctrl is released first. Dragging off cancels the click.
     fn link_click(
         &mut self,
@@ -764,16 +774,20 @@ impl MouseManager {
         let mut overlay_event = OverlayEvent::default();
         match event {
             WindowEvent::CursorMoved { position, .. } => {
-                self.pointer_inside = true;
+                self.pointer_inside = self.hyperlinks;
                 let message_selection_event = self.handle_pointer_motion(
                     (position.x as f32, position.y as f32).into(),
                     &editor_state,
                     neovim_handler,
                 );
+                let target = if self.hyperlinks {
+                    renderer.link_at(self.window_position).map(|(url, _)| url)
+                } else {
+                    None
+                };
+                self.link_motion(target.as_ref());
                 overlay_event = match message_selection_event {
-                    MessageSelectionEvent::Outside
-                        if self.over_link || renderer.link_at(self.window_position).is_some() =>
-                    {
+                    MessageSelectionEvent::Outside if self.over_link || target.is_some() => {
                         OverlayEvent::LinkHover
                     }
                     MessageSelectionEvent::Outside => OverlayEvent::default(),
@@ -819,7 +833,7 @@ impl MouseManager {
                 neovim_handler,
             ),
             WindowEvent::MouseInput { button, state, .. } => {
-                if *button == MouseButton::Left {
+                if self.hyperlinks && *button == MouseButton::Left {
                     let ctrl =
                         keyboard_manager.current_modifiers().state() == ModifiersState::CONTROL;
                     let target = renderer.link_at(self.window_position).map(|(url, _)| url);
@@ -827,7 +841,11 @@ impl MouseManager {
                         LinkClick::Forward => {}
                         LinkClick::Consume => return MouseEventResult { overlay_event },
                         LinkClick::Open(url) => {
-                            send_ui(SerialCommand::OpenLink(url.to_string()), neovim_handler);
+                            let tabs = self.settings.get::<CmdLineSettings>().tabs;
+                            send_ui(
+                                SerialCommand::OpenLink { url: url.to_string(), tabs },
+                                neovim_handler,
+                            );
                             return MouseEventResult { overlay_event };
                         }
                     }
@@ -869,7 +887,7 @@ mod tests {
 
     #[test]
     fn cancelled_link_consumes_release_but_not_the_next_press() {
-        let mut mouse = MouseManager::new(Arc::new(Settings::new()));
+        let mut mouse = MouseManager::new(Arc::new(Settings::new()), true);
         let link = || Some(Arc::from("https://example.org"));
         assert_eq!(mouse.link_click(Pressed, true, link()), LinkClick::Consume);
         mouse.cancel_link_click();
@@ -882,8 +900,18 @@ mod tests {
     }
 
     #[test]
+    fn dragging_off_and_back_cancels_the_click() {
+        let mut mouse = MouseManager::new(Arc::new(Settings::new()), true);
+        let link = || Some(Arc::from("https://example.org"));
+        assert_eq!(mouse.link_click(Pressed, true, link()), LinkClick::Consume);
+        mouse.link_motion(None);
+        mouse.link_motion(link().as_ref());
+        assert_eq!(mouse.link_click(Released, true, link()), LinkClick::Consume);
+    }
+
+    #[test]
     fn only_ctrl_click_on_the_same_link_opens_it() {
-        let mut mouse = MouseManager::new(Arc::new(Settings::new()));
+        let mut mouse = MouseManager::new(Arc::new(Settings::new()), true);
         let link = || Some(Arc::from("https://example.org"));
         assert_eq!(mouse.link_click(Pressed, false, link()), LinkClick::Forward);
         assert_eq!(mouse.link_click(Released, true, link()), LinkClick::Forward);
