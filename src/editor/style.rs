@@ -42,6 +42,7 @@ pub struct Style {
     pub strikethrough: bool,
     /// Blend level (0-100).
     pub blend: u8,
+    pub url: Option<std::sync::Arc<str>>,
     pub underline: Option<UnderlineStyle>,
 }
 
@@ -54,6 +55,7 @@ impl Style {
             bold: false,
             strikethrough: false,
             blend: 0,
+            url: None,
             underline: None,
         }
     }

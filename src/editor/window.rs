@@ -78,6 +78,23 @@ pub struct Word<'a> {
 }
 
 impl Line {
+    // A single link can span different highlights. Use cell ranges, not UTF-8 byte offsets.
+    pub fn link_at(&self, col: u32) -> Option<(&Arc<str>, Range<u32>)> {
+        let index = self.fragments.partition_point(|f| f.cells.end <= col);
+        let hit = self.fragments.get(index)?;
+        let url = hit.style.as_ref()?.url.as_ref()?;
+        let same =
+            |f: &&LineFragmentData| f.style.as_ref().and_then(|s| s.url.as_ref()) == Some(url);
+        let mut cells = hit.cells.clone();
+        for f in self.fragments[..index].iter().rev().take_while(same) {
+            cells.start = f.cells.start;
+        }
+        for f in self.fragments[index + 1..].iter().take_while(same) {
+            cells.end = f.cells.end;
+        }
+        Some((url, cells))
+    }
+
     pub fn fragments(&self) -> impl Iterator<Item = LineFragment<'_>> {
         self.fragments.iter().map(|fragment| {
             let range = fragment.text_range.start as usize..fragment.text_range.end as usize;
@@ -451,7 +468,7 @@ impl Window {
     // Redraw line by calling build_line_fragment starting at 0
     // until current_start is greater than the grid width and sending the resulting
     // fragments as a batch.
-    fn redraw_line(&self, batcher: &mut DrawCommandBatcher, row: usize) {
+    fn build_line(&self, row: usize) -> Line {
         let mut current_start = 0;
         let mut line_fragments = Vec::new();
         let mut text = String::new();
@@ -466,8 +483,11 @@ impl Window {
             .then(|| self.row_cells(row))
             .flatten();
 
-        let line = Line { text, fragments: line_fragments, cells };
+        Line { text, fragments: line_fragments, cells }
+    }
 
+    fn redraw_line(&self, batcher: &mut DrawCommandBatcher, row: usize) {
+        let line = self.build_line(row);
         self.send_command(batcher, WindowDrawCommand::DrawLine { row, line });
     }
 
@@ -652,6 +672,28 @@ mod tests {
             viewport_top_margin: 0,
             viewport_bottom_margin: 0,
         }
+    }
+
+    #[test]
+    fn link_uses_cell_columns_and_stops_at_plain_text() {
+        let mut window =
+            make_window([[("a", None), ("界", None), ("", None), ("b", None), ("c", None)]]);
+        for x in 1..4 {
+            let mut style = Style::new(Colors::new(None, None, None));
+            style.url = Some("https://example.org".into());
+            style.bold = x == 3;
+            window.grid.get_cell_mut(x, 0).unwrap().1 = Some(Arc::new(style));
+        }
+        let line = window.build_line(0);
+        for col in 1..4 {
+            assert_eq!(
+                line.link_at(col).map(|(url, cells)| (url.as_ref(), cells)),
+                Some(("https://example.org", 1..4))
+            );
+        }
+        assert_eq!(line.link_at(0), None);
+        assert_eq!(line.link_at(4), None);
+        assert_eq!(line.link_at(5), None);
     }
 
     #[test]

@@ -712,6 +712,9 @@ fn parse_style(style_map: Value, _info_array: Value) -> Result<Style> {
                 ("special", Value::Integer(packed_color)) => {
                     style.colors.special = Some(unpack_color(packed_color.as_u64().unwrap()))
                 }
+                ("url", Value::String(url)) => {
+                    style.url = url.as_str().filter(|s| !s.is_empty()).map(Into::into);
+                }
                 ("reverse", Value::Boolean(reverse)) => style.reverse = reverse,
                 ("italic", Value::Boolean(italic)) => style.italic = italic,
                 ("bold", Value::Boolean(bold)) => style.bold = bold,
@@ -1220,6 +1223,16 @@ mod tests {
     use super::RedrawEvent;
     use super::parse_msg_show;
     use super::parse_redraw_event;
+
+    #[test]
+    fn url_is_part_of_the_grid_style() {
+        let uri = "file://host/path%20with%20spaces";
+        let attrs = Value::Map(vec![("url".into(), uri.into())]);
+        let style = super::parse_style(attrs, Value::Nil).unwrap();
+        assert_eq!(style.url.as_deref(), Some(uri));
+        let plain = super::parse_style(Value::Map(vec![]), Value::Nil).unwrap();
+        assert_ne!(style, plain);
+    }
 
     #[test]
     fn connect_ui_event_carries_destination_address() {

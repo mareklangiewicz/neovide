@@ -13,11 +13,14 @@ use winit::event::MouseScrollDelta;
 use winit::event::Touch;
 use winit::event::TouchPhase;
 use winit::event::WindowEvent;
+use winit::keyboard::ModifiersState;
+use winit::window::CursorIcon;
 use winit::window::Window;
 
 use crate::bridge::NeovimHandler;
 use crate::bridge::SerialCommand;
 use crate::bridge::send_ui;
+use crate::cmd_line::CmdLineSettings;
 use crate::editor::WindowType;
 use crate::renderer::MessageSelection;
 use crate::renderer::Renderer;
@@ -58,6 +61,13 @@ fn scroll_direction_and_count(
     }
 }
 
+#[derive(Debug, PartialEq)]
+enum LinkClick {
+    Forward,
+    Consume,
+    Open(Arc<str>),
+}
+
 struct DragDetails {
     draw_details: WindowDrawDetails,
     button: MouseButton,
@@ -82,6 +92,7 @@ pub enum MessageSelectionEvent {
 pub enum OverlayEvent {
     #[default]
     Unchanged,
+    LinkHover,
     MessageSelection(MessageSelectionEvent),
 }
 
@@ -122,6 +133,9 @@ pub struct MouseManager {
     touch_position: HashMap<(DeviceId, u64), TouchTrace>,
 
     mouse_hidden: bool,
+    pointer_inside: bool,
+    over_link: bool,
+    pressed_link: Option<Arc<str>>,
     // tracks whether we need to force a cursor visibility resync once focus returns.
     // on macos, alt-tabbing while hidden keeps appkit in a cursor hidden mode that ignores
     // redundant show requests https://github.com/rust-windowing/winit/issues/1295 so we
@@ -143,6 +157,9 @@ impl MouseManager {
             scroll_position: GridPos::default(),
             touch_position: HashMap::new(),
             mouse_hidden: false,
+            pointer_inside: false,
+            over_link: false,
+            pressed_link: None,
             cursor_resync_needed: false,
             enabled: true,
             settings,
@@ -668,6 +685,46 @@ impl MouseManager {
         }
     }
 
+    // Consume both halves, even when Ctrl is released first. Dragging off cancels the click.
+    fn link_click(
+        &mut self,
+        state: ElementState,
+        ctrl: bool,
+        target: Option<Arc<str>>,
+    ) -> LinkClick {
+        match state {
+            ElementState::Pressed => {
+                self.pressed_link = target.filter(|_| ctrl);
+                if self.pressed_link.is_some() { LinkClick::Consume } else { LinkClick::Forward }
+            }
+            ElementState::Released => match self.pressed_link.take() {
+                Some(url) if target.as_ref() == Some(&url) => LinkClick::Open(url),
+                Some(_) => LinkClick::Consume,
+                None => LinkClick::Forward,
+            },
+        }
+    }
+
+    // Refresh after drawing, including when a stationary pointer sees new text during scrolling.
+    pub fn update_link_hover(
+        &mut self,
+        renderer: &Renderer,
+        canvas: &skia_safe::Canvas,
+        window: &Window,
+    ) {
+        let over_link =
+            self.pointer_inside && renderer.draw_link_hover(canvas, self.window_position);
+        if over_link != self.over_link {
+            self.over_link = over_link;
+            let icon = if over_link {
+                CursorIcon::Pointer
+            } else {
+                self.settings.get::<CmdLineSettings>().mouse_cursor_icon.parse()
+            };
+            window.set_cursor(icon);
+        }
+    }
+
     pub fn handle_event(
         &mut self,
         event: &WindowEvent,
@@ -693,12 +750,18 @@ impl MouseManager {
         let mut overlay_event = OverlayEvent::default();
         match event {
             WindowEvent::CursorMoved { position, .. } => {
+                self.pointer_inside = true;
                 let message_selection_event = self.handle_pointer_motion(
                     (position.x as f32, position.y as f32).into(),
                     &editor_state,
                     neovim_handler,
                 );
                 overlay_event = match message_selection_event {
+                    MessageSelectionEvent::Outside
+                        if self.over_link || renderer.link_at(self.window_position).is_some() =>
+                    {
+                        OverlayEvent::LinkHover
+                    }
                     MessageSelectionEvent::Outside => OverlayEvent::default(),
                     event => OverlayEvent::MessageSelection(event),
                 };
@@ -706,6 +769,16 @@ impl MouseManager {
                     self.request_cursor_visible(window);
                 } else if self.cursor_resync_needed && window.has_focus() {
                     self.force_cursor_visible(window);
+                }
+            }
+            WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => {
+                self.pointer_inside = false;
+                self.pressed_link = None;
+                if self.over_link {
+                    overlay_event = OverlayEvent::LinkHover;
+                }
+                if hide_mouse_when_typing && matches!(event, WindowEvent::Focused(false)) {
+                    self.handle_focus_change(window, false);
                 }
             }
             WindowEvent::CursorEntered { .. } => {
@@ -732,6 +805,19 @@ impl MouseManager {
                 neovim_handler,
             ),
             WindowEvent::MouseInput { button, state, .. } => {
+                if *button == MouseButton::Left {
+                    let ctrl =
+                        keyboard_manager.current_modifiers().state() == ModifiersState::CONTROL;
+                    let target = renderer.link_at(self.window_position).map(|(url, _)| url);
+                    match self.link_click(*state, ctrl, target) {
+                        LinkClick::Forward => {}
+                        LinkClick::Consume => return MouseEventResult { overlay_event },
+                        LinkClick::Open(url) => {
+                            send_ui(SerialCommand::OpenLink(url.to_string()), neovim_handler);
+                            return MouseEventResult { overlay_event };
+                        }
+                    }
+                }
                 overlay_event = self
                     .handle_pointer_transition(
                         *button,
@@ -757,5 +843,28 @@ impl MouseManager {
         }
 
         MouseEventResult { overlay_event }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ElementState::Pressed;
+    use ElementState::Released;
+
+    use super::*;
+
+    #[test]
+    fn only_ctrl_click_on_the_same_link_opens_it() {
+        let mut mouse = MouseManager::new(Arc::new(Settings::new()));
+        let link = || Some(Arc::from("https://example.org"));
+        assert_eq!(mouse.link_click(Pressed, false, link()), LinkClick::Forward);
+        assert_eq!(mouse.link_click(Released, true, link()), LinkClick::Forward);
+        assert_eq!(mouse.link_click(Pressed, true, None), LinkClick::Forward);
+        assert_eq!(mouse.link_click(Released, true, link()), LinkClick::Forward);
+        assert_eq!(mouse.link_click(Pressed, true, link()), LinkClick::Consume);
+        assert_eq!(mouse.link_click(Released, true, Some("other".into())), LinkClick::Consume);
+        assert_eq!(mouse.link_click(Pressed, true, link()), LinkClick::Consume);
+        assert_eq!(mouse.link_click(Released, false, link()), LinkClick::Open(link().unwrap()));
+        assert_eq!(mouse.link_click(Released, false, link()), LinkClick::Forward);
     }
 }

@@ -24,6 +24,7 @@ use std::sync::Arc;
 
 use cursor_renderer::CursorRenderer;
 pub use fonts::caching_shaper::CachingShaper;
+use glamour::Contains;
 pub use grid_renderer::GridRenderer;
 use itertools::Itertools;
 use progress_bar::ProgressBar;
@@ -443,6 +444,43 @@ impl Renderer {
         }
 
         Some(main_grid.pixel_region(grid_scale).max.y)
+    }
+
+    pub fn link_at(&self, point: PixelPos<f32>) -> Option<(Arc<str>, skia_safe::Rect)> {
+        // Stop at the topmost window even when a link is visible underneath a float.
+        let region = self.window_regions.iter().rfind(|r| r.region.contains(&point))?;
+        self.rendered_windows.get(&region.id)?.link_at(point, self.grid_renderer.grid_scale)
+    }
+
+    pub fn draw_link_hover(&self, canvas: &Canvas, point: PixelPos<f32>) -> bool {
+        let Some((_, rect)) = self.link_at(point) else {
+            return false;
+        };
+        let color = self
+            .grid_renderer
+            .default_style
+            .colors
+            .foreground
+            .unwrap_or(Color4f::new(0.5, 0.5, 0.5, 1.0));
+        let paint = Paint::new(color, None);
+        let y = rect.bottom - 1.5;
+        canvas.save();
+        canvas.reset_matrix();
+        // Keep the underline behind higher floating windows that cover part of the link.
+        for region in self.window_regions.iter().rev() {
+            if region.region.contains(&point) {
+                canvas.clip_rect(to_skia_rect(&region.region), None, Some(false));
+                break;
+            }
+            canvas.clip_rect(
+                to_skia_rect(&region.region),
+                skia_safe::ClipOp::Difference,
+                Some(false),
+            );
+        }
+        canvas.draw_line((rect.left, y), (rect.right, y), &paint);
+        canvas.restore();
+        true
     }
 
     fn message_selection_window(&self) -> Option<(&MessageSelection, &RenderedWindow)> {

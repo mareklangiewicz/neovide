@@ -830,11 +830,10 @@ impl WinitWindowWrapper {
             return false;
         };
 
-        // Message selection via mouse drag is a *client* overlay rendered by Neovide, not a
-        // Neovim draw command. It can change on mouse move/release without new draw commands,
-        // so force a redraw whenever the message selection state changes.
-        let message_selection_needs_render = match overlay_event {
+        // Hover and message selection can change without a Neovim draw command.
+        let overlay_needs_render = match overlay_event {
             OverlayEvent::Unchanged => false,
+            OverlayEvent::LinkHover => true,
             OverlayEvent::MessageSelection(action) => {
                 self.apply_message_selection_event(window_id, action)
             }
@@ -934,7 +933,7 @@ impl WinitWindowWrapper {
             self.sync_native_tabs_resize(window_id);
         }
 
-        should_render |= message_selection_needs_render;
+        should_render |= overlay_needs_render;
 
         if let Some(focus) = pending_focus_event {
             if focus {
@@ -1088,6 +1087,11 @@ impl WinitWindowWrapper {
             let mut renderer = route.window.renderer.borrow_mut();
             let mut skia_renderer = route.window.skia_renderer.borrow_mut();
             renderer.draw_frame(skia_renderer.canvas(), &content_rect, dt);
+            route.window.mouse_manager.borrow_mut().update_link_hover(
+                &renderer,
+                skia_renderer.canvas(),
+                &window,
+            );
 
             if let Err(error) = skia_renderer.flush() {
                 log::error!("Failed to flush frame: {error}");

@@ -3,6 +3,16 @@
 This should be a standard, fully-featured Neovim GUI. Beyond that there are some visual niceties
 listed below :)
 
+## Hyperlinks
+
+Hover over a link to underline it and show the hand cursor. Ctrl+left-click follows the
+link. An ordinary click still goes to Neovim. This works for links that Neovim sends
+as part of a cell's highlight, including OSC 8 links from terminal programs.
+
+HTTP and HTTPS links use `vim.ui.open` on the Neovim host. A local `file://` URL opens
+in a new tab in the current editor. A trailing `#L42` jumps to line 42 if the program
+included it in the URL. Files on other hosts and other URL schemes are rejected.
+
 ## Ligatures
 
 Supports ligatures and font shaping.

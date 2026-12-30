@@ -348,6 +348,7 @@ async fn scroll_call(
 #[derive(Clone, Debug, AsRefStr)]
 pub enum SerialCommand {
     Keyboard(String),
+    OpenLink(String),
     KeyboardImeCommit {
         formatted: String,
         raw: String,
@@ -472,6 +473,11 @@ impl SerialCommand {
         // being sent
         log::trace!("In Serial Command");
         let result = match self {
+            SerialCommand::OpenLink(url) => nvim
+                .exec_lua("neovide.open_link(...)", vec![Value::from(url)])
+                .await
+                .map(|_| ())
+                .context("Opening hyperlink failed"),
             SerialCommand::Keyboard(input_command) => {
                 trace!("Keyboard Input Sent: {input_command}");
                 nvim.input(&input_command).await.map(|_| ()).context("Input failed")
@@ -971,6 +977,14 @@ mod tests {
 
         registry.unregister(first);
         assert_eq!(registry.active(), None);
+    }
+
+    #[test]
+    fn open_link_in_neovim() {
+        let bin = std::env::var("NEOVIM_BIN").unwrap_or_else(|_| "nvim".into());
+        let status =
+            std::process::Command::new(bin).args(["-n", "-l", "tests/links.lua"]).status().unwrap();
+        assert!(status.success());
     }
 
     #[test]

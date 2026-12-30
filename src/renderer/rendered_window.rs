@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use skia_safe::BlendMode;
 use skia_safe::Canvas;
@@ -697,6 +698,26 @@ impl RenderedWindow {
         let inner_row = row - top_margin;
         let scroll_offset = self.scroll_animation.position.floor() as isize;
         self.scrollback_lines[scroll_offset + inner_row].as_ref().cloned()
+    }
+
+    pub fn link_at(&self, point: PixelPos<f32>, scale: GridScale) -> Option<(Arc<str>, Rect)> {
+        let offset = point - self.pixel_region(scale).min;
+        let col = (offset.x / scale.width()).floor() as u32;
+        let mut row = (offset.y / scale.height()).floor() as u32;
+        let bottom = self.grid_size.height.saturating_sub(self.viewport_margins.bottom as u32);
+        if row >= self.viewport_margins.top as u32 && row < bottom {
+            // The first scrolling line can be partly above the viewport.
+            row = ((offset.y - self.scroll_offset_pixels(scale.height())) / scale.height()).floor()
+                as u32;
+            if row >= bottom {
+                return None;
+            }
+        }
+        let line = self.line_for_row(row)?;
+        let line = line.borrow();
+        let (url, cells) = line.line.link_at(col)?;
+        let rect = self.grid_row_rect(row, cells.start, cells.end - 1, scale)?;
+        Some((url.clone(), rect))
     }
 
     pub fn line_text_range(&self, row: u32, start_col: u32, end_col: u32) -> Option<String> {
