@@ -1,0 +1,102 @@
+# Fork only. Implements the gndx.lab.ci cargo unit protocol. Keep ci-host separate from upstream main.
+# Each job reports the exit code and log for every command, even when a command fails.
+# The lab reads those artifacts to judge the build. Job failure means the runner itself failed.
+name: Lab
+run-name: "lab ${{ inputs.what }} ${{ inputs.request }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      units:
+        description: 'JSON [{"id", "repository", "ref", "runs": [[cargo args]], "collect"?, "artifact"?, "cache"?, "components"?, "retention"?}]'
+        required: true
+      what:
+        description: "What the run does, for its name"
+      request:
+        description: "Any id of the caller's, last in the run name so it can find this run"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  RUST_BACKTRACE: 1
+  RUSTUP_TOOLCHAIN: stable
+  CARGO_PROFILE_RELEASE_LTO: "false"
+
+jobs:
+  cargo:
+    name: cargo ${{ matrix.unit.id }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        unit: ${{ fromJSON(inputs.units) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          repository: ${{ matrix.unit.repository }}
+          ref: ${{ matrix.unit.ref }}
+      - id: rev
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: ${{ matrix.unit.components }}
+      - uses: rhysd/action-setup-vim@v1
+        with:
+          neovim: true
+          version: v0.13.0
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libfontconfig1-dev libasound2-dev libxcb-composite0-dev libxi-dev libexpat1-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ${{ matrix.unit.cache || 'test' }}
+          save-if: ${{ github.ref == 'refs/heads/ci-host' }}
+      - name: cargo
+        env:
+          UNIT: ${{ toJSON(matrix.unit) }}
+          COMMIT: ${{ steps.rev.outputs.commit }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          mkdir out
+          n=$(jq '.runs | length' <<<"$UNIT")
+          exits=()
+          for ((i = 0; i < n; i++)); do
+            mapfile -t args < <(jq -r ".runs[$i][]" <<<"$UNIT") # one arg per line, never word-split or expanded
+            echo "::group::cargo ${args[*]}"
+            # Neovide requires its pinned nightly for unstable rustfmt settings.
+            if [[ ${args[0]} == fmt ]]; then
+              pinned="$(awk -F'"' '/^channel/ {print $2}' rust-toolchain.toml)"
+              rustup toolchain install --no-self-update --profile minimal --component rustfmt "$pinned"
+              args=("+$pinned" "${args[@]}")
+            fi
+            rc=0
+            cargo "${args[@]}" > "out/log-$i.txt" 2>&1 || rc=$?
+            echo "$rc" > "out/exit-$i"
+            exits+=("$rc")
+            tail -n 60 "out/log-$i.txt"
+            echo "::endgroup::"
+            echo "cargo ${args[*]} -> exit $rc"
+          done
+          names=()
+          while IFS= read -r f; do
+            if [ -f "$f" ]; then
+              cp "$f" out/
+              names+=("$(basename "$f")")
+            fi
+          done < <(jq -r '(.collect // [])[]' <<<"$UNIT")
+          if [ ${#names[@]} -gt 0 ]; then (cd out && sha256sum "${names[@]}" > SHA256SUMS && cat SHA256SUMS); fi
+          jq -n --argjson unit "$UNIT" --arg commit "$COMMIT" --arg rustc "$(rustc --version)" \
+            --arg clippy "$(cargo clippy --version 2>/dev/null || true)" --arg run "$RUN" \
+            '{id: $unit.id, repository: $unit.repository, ref: $unit.ref, commit: $commit, rustc: $rustc,
+              clippy: $clippy, run: $run, exits: ($ARGS.positional | map(tonumber))}' --args "${exits[@]}" > out/unit.json
+          cat out/unit.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.unit.artifact || format('cargo-{0}-{1}', inputs.request, matrix.unit.id) }}
+          path: out/
+          retention-days: ${{ matrix.unit.retention || 14 }}
+          if-no-files-found: error
