@@ -18,6 +18,7 @@ use winit::window::CursorIcon;
 use winit::window::Window;
 
 use crate::bridge::NeovimHandler;
+use crate::bridge::ParallelCommand;
 use crate::bridge::SerialCommand;
 use crate::bridge::send_ui;
 use crate::cmd_line::CmdLineSettings;
@@ -841,11 +842,7 @@ impl MouseManager {
                         LinkClick::Forward => {}
                         LinkClick::Consume => return MouseEventResult { overlay_event },
                         LinkClick::Open(url) => {
-                            let tabs = self.settings.get::<CmdLineSettings>().tabs;
-                            send_ui(
-                                SerialCommand::OpenLink { url: url.to_string(), tabs },
-                                neovim_handler,
-                            );
+                            send_ui(ParallelCommand::OpenLink(url.to_string()), neovim_handler);
                             return MouseEventResult { overlay_event };
                         }
                     }

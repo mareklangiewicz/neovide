@@ -348,10 +348,6 @@ async fn scroll_call(
 #[derive(Clone, Debug, AsRefStr)]
 pub enum SerialCommand {
     Keyboard(String),
-    OpenLink {
-        url: String,
-        tabs: bool,
-    },
     KeyboardImeCommit {
         formatted: String,
         raw: String,
@@ -476,20 +472,6 @@ impl SerialCommand {
         // being sent
         log::trace!("In Serial Command");
         let result = match self {
-            SerialCommand::OpenLink { url, .. } if is_web_link(&url) => {
-                // A browser launcher can stay alive. Never hold up serial input waiting for it.
-                tokio::spawn(async move {
-                    if let Err(error) = open_browser(&url).await {
-                        log::error!("Opening browser failed: {error}");
-                    }
-                });
-                Ok(())
-            }
-            SerialCommand::OpenLink { url, tabs } => nvim
-                .exec_lua("neovide.open_link(...)", call_args![url, tabs])
-                .await
-                .map(|_| ())
-                .context("Opening hyperlink failed"),
             SerialCommand::Keyboard(input_command) => {
                 trace!("Keyboard Input Sent: {input_command}");
                 nvim.input(&input_command).await.map(|_| ()).context("Input failed")
@@ -609,7 +591,11 @@ fn is_web_link(url: &str) -> bool {
 #[cfg(not(target_os = "windows"))]
 async fn open_browser(url: &str) -> Result<()> {
     let launcher = if cfg!(target_os = "macos") { "/usr/bin/open" } else { "xdg-open" };
-    let status = tokio::process::Command::new(launcher).arg(url).status().await?;
+    let status = tokio::process::Command::new(launcher)
+        .arg(url)
+        .status()
+        .await
+        .with_context(|| format!("Running {launcher} failed"))?;
     anyhow::ensure!(status.success(), "{launcher} exited with {status}");
     Ok(())
 }
@@ -641,6 +627,8 @@ pub enum ParallelCommand {
     Quit,
     Resize { width: u64, height: u64 },
     FileDrop { path: String, tabs: Option<bool> },
+    // Not serial: opening a file can prompt, and the answer arrives through the serial queue.
+    OpenLink(String),
     FocusLost,
     FocusGained,
     DisplayAvailableFonts(Vec<String>),
@@ -818,6 +806,20 @@ impl ParallelCommand {
                 .await
                 .map(|_| ()) // We don't care about the result
                 .context("FileDrop failed"),
+            ParallelCommand::OpenLink(url) if is_web_link(&url) => match open_browser(&url).await {
+                Ok(()) => Ok(()),
+                Err(error) => show_error_status(nvim, &format!("Opening link failed: {error:#}"))
+                    .await
+                    .context("Showing link error failed"),
+            },
+            ParallelCommand::OpenLink(url) => nvim
+                .exec_lua(
+                    "neovide.open_link(...)",
+                    call_args![url, settings.get::<CmdLineSettings>().tabs],
+                )
+                .await
+                .map(|_| ())
+                .context("Opening hyperlink failed"),
             ParallelCommand::DisplayAvailableFonts(fonts) => {
                 display_available_fonts(nvim, fonts).await.context("DisplayAvailableFonts failed")
             }

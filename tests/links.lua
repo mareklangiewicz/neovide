@@ -38,4 +38,18 @@ for _, target in ipairs({
     neovide.open_link(target, true)
 end
 assert(#warnings == 5 and #opened == 0 and vim.fn.tabpagenr("$") == 2)
+
+-- Neovim 0.12 returns backslashes on Windows, and Ex parsing can consume them.
+local uris, name = vim.uri or vim, vim.uri and "to_fname" or "uri_to_fname"
+local to_fname, has = uris[name], vim.fn.has
+uris[name] = function(target)
+    return (to_fname(target):gsub("/", "\\"))
+end
+vim.fn.has = function(feature)
+    return feature == "win32" and 1 or has(feature)
+end
+vim.cmd.enew()
+neovide.open_link(uri .. "#L2", false)
+assert(vim.uv.fs_realpath(vim.api.nvim_buf_get_name(0)) == vim.uv.fs_realpath(file))
+assert(#warnings == 5 and vim.fn.line(".") == 2)
 vim.fn.delete(file)

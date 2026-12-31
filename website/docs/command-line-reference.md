@@ -211,6 +211,15 @@ tabs to avoid confusing new users. `--no-tabs` disables this behavior.
 Note: Even if files are opened in tabs, they're buffers anyways. It's just about them being visible
 or not.
 
+### Hyperlinks
+
+```sh
+--hyperlinks or $NEOVIDE_HYPERLINKS=0|1
+```
+
+Underline links on hover and follow them on Ctrl+left-click. Off by default. See
+[Hyperlinks](features.md#hyperlinks) for what each kind of link does.
+
 ### Startup Message Capture
 
 ```sh

@@ -355,6 +355,10 @@ M.open_link = function(url, tabs)
     if not ok or file:find("%c") or file:match("^[/\\][/\\]") then
         return warn("Invalid file URL")
     end
+    if vim.fn.has("win32") == 1 then
+        -- Ex parsing can consume a backslash separator, see normalize_file_drop_path.
+        file = file:gsub("\\", "/")
+    end
     local stat = vim.uv.fs_stat(file)
     if not stat or stat.type ~= "file" or vim.fn.filereadable(file) ~= 1 then
         return warn("Cannot open hyperlink to this file")
